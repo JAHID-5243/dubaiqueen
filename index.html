@@ -1449,7 +1449,7 @@
       var shownCount = PAGE_SIZE;
 
       /* Cross-language search index: names + descriptions in ALL languages + keywords + category names in ALL languages */
-      PRODUCTS.forEach(function (p) {
+      function buildSearchIndex(p) {
         var parts = [p.kw, p.name, p.v || "", p.sz || "", p.pk || ""];
         if (p.colors) p.colors.forEach(function (c) {
           LANG_ORDER.forEach(function (l) { parts.push(STR[l].colours[c]); });
@@ -1458,7 +1458,8 @@
           parts.push(STR[l].cats[p.cat]);
         });
         p._search = parts.join(" ").toLowerCase();
-      });
+      }
+      PRODUCTS.forEach(buildSearchIndex);
 
       var grid = document.getElementById("productGrid");
       var chipsEl = document.getElementById("catChips");
@@ -1635,6 +1636,7 @@
       function visibleProducts() {
         var words = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
         var list = PRODUCTS.filter(function (p) {
+          if (p._hidden) return false;
           var okCat = state.cat === "all" || p.cat === state.cat;
           var okQ = words.every(function (w) { return p._search.indexOf(w) !== -1; });
           return okCat && okQ;
@@ -1920,7 +1922,112 @@
         box.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
 
+      /* ============================================================
+         Google Sheet sync — "Dubai Queen — Price Control" Sheet থেকে
+         দাম, নাম, ক্যাটাগরি, প্যাক আর ছবি পড়ে দোকানে বসায়, যাতে
+         মালিক নিজে phone থেকে price/photo বদলাতে পারেন।
+         মিল: numeric id দিয়ে (code দিয়ে নয়)।
+         Sheet পাওয়া না গেলে (offline / blocked) দোকান আগের মতোই
+         embedded data দিয়ে চলবে — Sheet শুধু enhancement layer।
+         ============================================================ */
+      var SHEET_FEED_URL = "https://docs.google.com/spreadsheets/d/1qdBVUcOklXmJfPYMvB6i5aVjzdhtLy1VfYIxY7hNFF0/gviz/tq?tqx=out:json";
+      var SHEET_CATS = ["supplies", "cosmetics", "spa", "furniture"];
+
+      /* Google Drive share link → সরাসরি ছবির URL */
+      function driveImageUrl(raw) {
+        var s = String(raw == null ? "" : raw).trim();
+        if (!s) return "";
+        var m = s.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/) || s.match(/[?&]id=([A-Za-z0-9_-]+)/);
+        if (m) return "https://drive.google.com/thumbnail?id=" + m[1] + "&sz=w1000";
+        return s;
+      }
+
+      function applySheetRows(table) {
+        var cols = (table && table.cols) || [];
+        var idx = {};
+        cols.forEach(function (c, i) {
+          var label = String((c && c.label) || "").trim().toLowerCase();
+          if (label) idx[label] = i;
+        });
+        ["id", "code", "name", "category", "price", "pack", "active", "photo"].forEach(function (k, i) {
+          if (idx[k] == null) idx[k] = i;
+        });
+        function cellVal(cells, key) {
+          var cell = cells ? cells[idx[key]] : null;
+          if (!cell) return "";
+          var v = cell.v != null ? cell.v : cell.f;
+          return v == null ? "" : v;
+        }
+        var changed = false;
+        ((table && table.rows) || []).forEach(function (row) {
+          var cells = row && row.c;
+          if (!cells) return;
+          var id = parseInt(cellVal(cells, "id"), 10);
+          if (isNaN(id)) return;
+          var active = String(cellVal(cells, "active")).trim().toLowerCase();
+          var name = String(cellVal(cells, "name")).trim();
+          var cat = String(cellVal(cells, "category")).trim().toLowerCase();
+          var pack = String(cellVal(cells, "pack")).trim();
+          var code = String(cellVal(cells, "code")).trim();
+          var priceRaw = cellVal(cells, "price");
+          var price = priceRaw === "" ? NaN : parseFloat(priceRaw);
+          var img = driveImageUrl(cellVal(cells, "photo"));
+          var p = null;
+          for (var i = 0; i < PRODUCTS.length; i++) {
+            if (PRODUCTS[i].id === id) { p = PRODUCTS[i]; break; }
+          }
+          if (active === "no") {
+            if (p && !p._hidden) { p._hidden = true; changed = true; }
+            return;
+          }
+          if (!p) {
+            /* Sheet-এ নতুন id — দোকানে নতুন product */
+            p = {
+              id: id,
+              cat: SHEET_CATS.indexOf(cat) !== -1 ? cat : "supplies",
+              price: isNaN(price) ? 0 : price,
+              name: name || ("Product " + id),
+              kw: ((name || "") + " " + (code || "")).trim()
+            };
+            if (code) p.code = code;
+            if (pack) p.pk = pack;
+            if (img) p.img = img;
+            buildSearchIndex(p);
+            PRODUCTS.push(p);
+            changed = true;
+            return;
+          }
+          if (!isNaN(price) && price !== p.price) { p.price = price; changed = true; }
+          if (name && name !== p.name) { p.name = name; changed = true; }
+          if (cat && SHEET_CATS.indexOf(cat) !== -1 && cat !== p.cat) { p.cat = cat; changed = true; }
+          if (pack && pack !== p.pk) { p.pk = pack; changed = true; }
+          if (img && img !== p.img) { p.img = img; changed = true; }
+          if (p._hidden) { p._hidden = false; changed = true; }
+          buildSearchIndex(p);
+        });
+        return changed;
+      }
+
+      function loadSheetData() {
+        if (typeof fetch !== "function") return;
+        fetch(SHEET_FEED_URL).then(function (res) {
+          if (!res.ok) throw new Error("sheet fetch failed");
+          return res.text();
+        }).then(function (text) {
+          var start = text.indexOf("{");
+          var end = text.lastIndexOf("}");
+          if (start === -1 || end <= start) return;
+          var data = JSON.parse(text.slice(start, end + 1));
+          if (data && data.table && applySheetRows(data.table)) {
+            applyLang(state.lang);
+          }
+        }).catch(function () {
+          /* Sheet পাওয়া যায়নি — embedded data দিয়েই দোকান চলবে */
+        });
+      }
+
       applyLang("en");
+      loadSheetData();
     </script>
   </body>
 </html>
