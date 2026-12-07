@@ -2029,5 +2029,487 @@
       applyLang("en");
       loadSheetData();
     </script>
-  </body>
+    <!-- ============================================================
+       Dubai Queen — Customer Assistant (Step 1, rule-based)
+       শুধু এই page-এর নিজের PRODUCTS data ব্যবহার করে; কোনো
+       বাইরের AI API ডাকে না। Sheet override হয়ে গেলে PRODUCTS
+       নিজে থেকেই আপডেট থাকে, তাই দাম সবসময় দোকানের দামই।
+       ============================================================ -->
+  <style>
+    #dqaBtn {
+      position: fixed; bottom: 18px; inset-inline-end: 16px; z-index: 70;
+      width: 58px; height: 58px; border-radius: 50%; border: none; cursor: pointer;
+      background: linear-gradient(135deg, var(--accent), var(--brand-dark));
+      color: #fff; box-shadow: 0 6px 20px rgba(158, 27, 74, 0.45);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #dqaBtn:active { transform: scale(0.96); }
+    #dqaBtn svg { width: 30px; height: 30px; fill: #fff; }
+    #dqaPanel {
+      position: fixed; bottom: 86px; inset-inline-end: 12px; z-index: 70;
+      width: min(382px, calc(100vw - 20px)); height: min(580px, calc(100dvh - 104px));
+      background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: 0 14px 44px rgba(64, 32, 46, 0.35); display: none;
+      flex-direction: column; overflow: hidden;
+    }
+    #dqaPanel.open { display: flex; }
+    .dqaHead {
+      background: linear-gradient(135deg, var(--brand), var(--brand-dark));
+      color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 10px;
+    }
+    .dqaHead .dqaTitle { font-weight: 700; font-size: 1.05rem; line-height: 1.2; }
+    .dqaHead .dqaSub { font-size: 0.78rem; opacity: 0.88; }
+    #dqaClose {
+      margin-inline-start: auto; background: rgba(255,255,255,0.18); color: #fff;
+      border: none; border-radius: 8px; width: 34px; height: 34px; font-size: 1.05rem; cursor: pointer;
+    }
+    #dqaMsgs {
+      flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column;
+      gap: 8px; background: var(--bg);
+    }
+    .dqaMsg {
+      max-width: 88%; padding: 9px 12px; border-radius: 14px; font-size: 0.95rem;
+      line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+    }
+    .dqaMsg.bot { background: var(--surface-2); color: var(--ink); align-self: flex-start; border-end-start-radius: 4px; }
+    .dqaMsg.user { background: var(--brand); color: #fff; align-self: flex-end; border-end-end-radius: 4px; }
+    .dqaCard {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+      padding: 8px 10px; margin-top: 6px;
+    }
+    .dqaCard .dqaPName { font-weight: 700; color: var(--ink); }
+    .dqaCard .dqaPMeta { color: var(--ink-soft); font-size: 0.85rem; margin: 2px 0 6px; }
+    .dqaCard .dqaPPrice { color: var(--price); font-weight: 700; }
+    .dqaAdd, .dqaAct {
+      background: var(--brand); color: #fff; border: none; border-radius: 9px;
+      padding: 7px 14px; font-size: 0.9rem; font-weight: 600; cursor: pointer; min-height: 36px;
+    }
+    .dqaAdd:active, .dqaAct:active { background: var(--brand-dark); }
+    .dqaActRow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+    #dqaChips {
+      display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 10px;
+      background: var(--surface); border-top: 1px solid var(--line);
+    }
+    .dqaChip {
+      background: var(--accent-soft); color: var(--brand-dark); border: 1px solid var(--line);
+      border-radius: 999px; padding: 6px 12px; font-size: 0.85rem; cursor: pointer; min-height: 34px;
+    }
+    #dqaForm {
+      display: flex; gap: 8px; padding: 10px; background: var(--surface);
+      border-top: 1px solid var(--line);
+    }
+    #dqaInput {
+      flex: 1; border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px;
+      font-size: 1rem; background: var(--bg); color: var(--ink); min-width: 0;
+    }
+    #dqaSend {
+      background: var(--brand); color: #fff; border: none; border-radius: 11px;
+      padding: 10px 16px; font-size: 0.95rem; font-weight: 700; cursor: pointer;
+    }
+  </style>
+
+  <button id="dqaBtn" type="button" aria-label="Chat with Dubai Queen assistant">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.02 2 11.1c0 2.9 1.5 5.5 3.9 7.2-.1 1-.6 2.4-1.4 3.4 0 0 2.9.1 4.9-1.2.8.2 1.7.3 2.6.3 5.52 0 10-4.02 10-9.1S17.52 2 12 2z"/></svg>
+  </button>
+
+  <div id="dqaPanel" role="dialog" aria-label="Dubai Queen assistant">
+    <div class="dqaHead">
+      <div>
+        <div class="dqaTitle" id="dqaTitle">Dubai Queen Assistant</div>
+        <div class="dqaSub" id="dqaSub">Automated assistant</div>
+      </div>
+      <button id="dqaClose" type="button" aria-label="Close chat">✕</button>
+    </div>
+    <div id="dqaMsgs"></div>
+    <div id="dqaChips"></div>
+    <form id="dqaForm">
+      <input id="dqaInput" type="text" autocomplete="off" />
+      <button id="dqaSend" type="submit">Send</button>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ---------- Canned answers in the shop's 5 languages ---------- */
+      var DQA_STR = {
+        en: {
+          title: "Dubai Queen Assistant", sub: "Automated assistant — not a person",
+          welcome: "Hello! 👋 I can check prices, delivery charges and help you place an order. Type a product name or code, or tap a topic below.",
+          ph: "Type your message…", send: "Send",
+          delivery: "Delivery charges:\n• Dubai: AED 25 (24–48 hours)\n• Other emirates: AED 40 (2–4 days)\n• FREE on orders of AED 500 or more.",
+          cod: "Yes ✅ We offer Cash on Delivery — pay in AED when your products arrive.",
+          cargo: "Yes, we ship outside the UAE 🌍 The cargo charge depends on the country and weight, and is confirmed on WhatsApp before you pay.",
+          contact: "You can reach us on WhatsApp: +971 55 805 6920, or call our hotline: +971 54 744 3655.",
+          searchPrompt: "Type the product name or code you are looking for — for example “shampoo bed” or a product code.",
+          notFound: "Sorry, I couldn't find a product matching “{q}”. Try another name or code, or browse the products on this page.",
+          foundHead: "Here is what I found:", avail: "Available",
+          addBtn: "＋ Add", addedMsg: "Added “{name}” to your cart. Cart total so far: {total}.",
+          orderBtn: "Order on WhatsApp", askArea: "Where should we deliver your order? Tap your area and WhatsApp will open with your order ready to send.",
+          areaDubai: "Dubai", areaOther: "Other Emirates",
+          orderEmpty: "Your cart is empty. First search for a product and tap ＋ Add.",
+          chipSearch: "Find a product", chipDelivery: "Delivery charges", chipCOD: "Cash on Delivery",
+          chipCargo: "International cargo", chipContact: "Contact us", chipOrder: "Order on WhatsApp"
+        },
+        ar: {
+          title: "مساعدة Dubai Queen", sub: "مساعدة آلية — لست شخصًا حقيقيًا",
+          welcome: "مرحبًا! 👋 يمكنني التحقق من الأسعار ورسوم التوصيل ومساعدتك في الطلب. اكتب اسم المنتج أو رمزه، أو اختر موضوعًا أدناه.",
+          ph: "اكتب رسالتك…", send: "إرسال",
+          delivery: "رسوم التوصيل:\n• دبي: 25 درهمًا (24–48 ساعة)\n• الإمارات الأخرى: 40 درهمًا (2–4 أيام)\n• التوصيل مجاني للطلبات بقيمة 500 درهم أو أكثر.",
+          cod: "نعم ✅ نوفر الدفع عند الاستلام — ادفع بالدرهم عند وصول منتجاتك.",
+          cargo: "نعم، نشحن إلى خارج الإمارات 🌍 تعتمد رسوم الشحن على الدولة والوزن، ويتم تأكيدها عبر واتساب قبل الدفع.",
+          contact: "يمكنك التواصل معنا عبر واتساب: +971 55 805 6920، أو الاتصال بالخط الساخن: +971 54 744 3655.",
+          searchPrompt: "اكتب اسم المنتج أو رمزه الذي تبحث عنه — مثال: «سرير شامبو» أو رمز المنتج.",
+          notFound: "عذرًا، لم أجد منتجًا يطابق «{q}». جرّب اسمًا أو رمزًا آخر، أو تصفح المنتجات في هذه الصفحة.",
+          foundHead: "إليك ما وجدته:", avail: "متوفر",
+          addBtn: "＋ إضافة", addedMsg: "تمت إضافة «{name}» إلى سلتك. المجموع حتى الآن: {total}.",
+          orderBtn: "اطلب عبر واتساب", askArea: "أين نوصل طلبك؟ اختر منطقتك وسيفتح واتساب وطلبك جاهز للإرسال.",
+          areaDubai: "دبي", areaOther: "الإمارات الأخرى",
+          orderEmpty: "سلتك فارغة. ابحث أولًا عن منتج واضغط ＋ إضافة.",
+          chipSearch: "ابحث عن منتج", chipDelivery: "رسوم التوصيل", chipCOD: "الدفع عند الاستلام",
+          chipCargo: "الشحن الدولي", chipContact: "اتصل بنا", chipOrder: "اطلب عبر واتساب"
+        },
+        ml: {
+          title: "Dubai Queen അസിസ്റ്റന്റ്", sub: "ഓട്ടോമേറ്റഡ് അസിസ്റ്റന്റ് — ഒരു വ്യക്തിയല്ല",
+          welcome: "ഹലോ! 👋 വിലകളും ഡെലിവറി ചാർജുകളും പരിശോധിക്കാനും ഓർഡർ ചെയ്യാൻ സഹായിക്കാനും എനിക്ക് കഴിയും. ഉൽപ്പന്നത്തിന്റെ പേരോ കോഡോ ടൈപ്പ് ചെയ്യുക, അല്ലെങ്കിൽ താഴെയുള്ള വിഷയം തിരഞ്ഞെടുക്കുക.",
+          ph: "സന്ദേശം ടൈപ്പ് ചെയ്യുക…", send: "അയയ്ക്കുക",
+          delivery: "ഡെലിവറി ചാർജുകൾ:\n• ദുബായ്: AED 25 (24–48 മണിക്കൂർ)\n• മറ്റ് എമിറേറ്റുകൾ: AED 40 (2–4 ദിവസം)\n• AED 500-ഉം അതിനു മുകളിലുമുള്ള ഓർഡറുകൾക്ക് ഡെലിവറി സൗജന്യം.",
+          cod: "അതെ ✅ ക്യാഷ് ഓൺ ഡെലിവറി ഉണ്ട് — ഉൽപ്പന്നങ്ങൾ എത്തുമ്പോൾ AED-യിൽ പണമടയ്ക്കുക.",
+          cargo: "അതെ, UAE-ക്ക് പുറത്തേക്കും ഞങ്ങൾ അയയ്ക്കും 🌍 കാർഗോ ചാർജ് രാജ്യത്തെയും ഭാരത്തെയും ആശ്രയിച്ചിരിക്കുന്നു, പണമടയ്ക്കുന്നതിന് മുമ്പ് WhatsApp-ൽ സ്ഥിരീകരിക്കും.",
+          contact: "WhatsApp: +971 55 805 6920 എന്ന നമ്പറിലോ ഹോട്ട്‌ലൈൻ: +971 54 744 3655 എന്ന നമ്പറിലോ ഞങ്ങളെ ബന്ധപ്പെടാം.",
+          searchPrompt: "നിങ്ങൾ തിരയുന്ന ഉൽപ്പന്നത്തിന്റെ പേരോ കോഡോ ടൈപ്പ് ചെയ്യുക.",
+          notFound: "ക്ഷമിക്കണം, “{q}”-ന് ചേരുന്ന ഉൽപ്പന്നം കണ്ടെത്താനായില്ല. മറ്റൊരു പേരോ കോഡോ ശ്രമിക്കുക, അല്ലെങ്കിൽ ഈ പേജിലെ ഉൽപ്പന്നങ്ങൾ കാണുക.",
+          foundHead: "കണ്ടെത്തിയവ:", avail: "ലഭ്യമാണ്",
+          addBtn: "＋ Add", addedMsg: "“{name}” കാർട്ടിലേക്ക് ചേർത്തു. ഇതുവരെയുള്ള ആകെ: {total}.",
+          orderBtn: "WhatsApp-ൽ ഓർഡർ ചെയ്യുക", askArea: "ഓർഡർ എവിടേക്കാണ് ഡെലിവറി ചെയ്യേണ്ടത്? നിങ്ങളുടെ പ്രദേശം തിരഞ്ഞെടുക്കുക, ഓർഡർ തയ്യാറായി WhatsApp തുറക്കും.",
+          areaDubai: "ദുബായ്", areaOther: "മറ്റ് എമിറേറ്റുകൾ",
+          orderEmpty: "നിങ്ങളുടെ കാർട്ട് ശൂന്യമാണ്. ആദ്യം ഉൽപ്പന്നം തിരഞ്ഞ് ＋ Add അമർത്തുക.",
+          chipSearch: "ഉൽപ്പന്നം കണ്ടെത്തുക", chipDelivery: "ഡെലിവറി ചാർജുകൾ", chipCOD: "ക്യാഷ് ഓൺ ഡെലിവറി",
+          chipCargo: "അന്താരാഷ്ട്ര കാർഗോ", chipContact: "ഞങ്ങളെ ബന്ധപ്പെടുക", chipOrder: "WhatsApp-ൽ ഓർഡർ ചെയ്യുക"
+        },
+        hi: {
+          title: "Dubai Queen सहायक", sub: "स्वचालित सहायक — कोई व्यक्ति नहीं",
+          welcome: "नमस्ते! 👋 मैं कीमतें और डिलीवरी शुल्क बता सकता हूँ और ऑर्डर में मदद कर सकता हूँ। उत्पाद का नाम या कोड लिखें, या नीचे कोई विषय चुनें।",
+          ph: "अपना संदेश लिखें…", send: "भेजें",
+          delivery: "डिलीवरी शुल्क:\n• दुबई: AED 25 (24–48 घंटे)\n• अन्य अमीरात: AED 40 (2–4 दिन)\n• AED 500 या अधिक के ऑर्डर पर डिलीवरी मुफ़्त।",
+          cod: "हाँ ✅ कैश ऑन डिलीवरी उपलब्ध है — उत्पाद मिलने पर AED में भुगतान करें।",
+          cargo: "हाँ, हम UAE के बाहर भी भेजते हैं 🌍 कार्गो शुल्क देश और वज़न पर निर्भर करता है, और भुगतान से पहले WhatsApp पर पुष्टि की जाती है।",
+          contact: "आप हमसे WhatsApp: +971 55 805 6920 पर या हॉटलाइन: +971 54 744 3655 पर संपर्क कर सकते हैं।",
+          searchPrompt: "जिस उत्पाद को खोज रहे हैं उसका नाम या कोड लिखें।",
+          notFound: "माफ़ करें, “{q}” से मेल खाता कोई उत्पाद नहीं मिला। कोई अन्य नाम या कोड आज़माएँ, या इस पेज के उत्पाद देखें।",
+          foundHead: "मुझे ये मिले:", avail: "उपलब्ध है",
+          addBtn: "＋ Add", addedMsg: "“{name}” आपकी कार्ट में जोड़ा गया। अब तक का कुल: {total}।",
+          orderBtn: "WhatsApp पर ऑर्डर करें", askArea: "आपका ऑर्डर कहाँ डिलीवर करना है? अपना क्षेत्र चुनें, WhatsApp आपके तैयार ऑर्डर के साथ खुलेगा।",
+          areaDubai: "दुबई", areaOther: "अन्य अमीरात",
+          orderEmpty: "आपकी कार्ट खाली है। पहले उत्पाद खोजकर ＋ Add दबाएँ।",
+          chipSearch: "उत्पाद खोजें", chipDelivery: "डिलीवरी शुल्क", chipCOD: "कैश ऑन डिलीवरी",
+          chipCargo: "अंतरराष्ट्रीय कार्गो", chipContact: "संपर्क करें", chipOrder: "WhatsApp पर ऑर्डर करें"
+        },
+        bn: {
+          title: "Dubai Queen সহকারী", sub: "স্বয়ংক্রিয় সহকারী — কোনো মানুষ নই",
+          welcome: "হ্যালো! 👋 আমি দাম, ডেলিভারি চার্জ জানাতে আর অর্ডারে সাহায্য করতে পারি। পণ্যের নাম বা কোড লিখুন, অথবা নিচের যেকোনো বিষয় বেছে নিন।",
+          ph: "আপনার বার্তা লিখুন…", send: "পাঠান",
+          delivery: "ডেলিভারি চার্জ:\n• দুবাই: AED 25 (24–48 ঘণ্টা)\n• অন্যান্য আমিরাত: AED 40 (2–4 দিন)\n• AED 500 বা তার বেশি অর্ডারে ডেলিভারি ফ্রি।",
+          cod: "হ্যাঁ ✅ ক্যাশ অন ডেলিভারি আছে — পণ্য পৌঁছালে AED-তে টাকা দেবেন।",
+          cargo: "হ্যাঁ, আমরা UAE-এর বাইরেও পাঠাই 🌍 কার্গো চার্জ দেশ ও ওজনের উপর নির্ভর করে, টাকা দেওয়ার আগে WhatsApp-এ নিশ্চিত করা হয়।",
+          contact: "আমাদের WhatsApp: +971 55 805 6920 নম্বরে অথবা হটলাইন: +971 54 744 3655 নম্বরে যোগাযোগ করতে পারেন।",
+          searchPrompt: "যে পণ্যটি খুঁজছেন তার নাম বা কোড লিখুন।",
+          notFound: "দুঃখিত, “{q}” মেলে এমন কোনো পণ্য পাইনি। অন্য নাম বা কোড দিয়ে চেষ্টা করুন, অথবা এই পেজের পণ্যগুলো দেখুন।",
+          foundHead: "যা পেয়েছি:", avail: "পাওয়া যাচ্ছে",
+          addBtn: "＋ Add", addedMsg: "“{name}” আপনার কার্টে যোগ হয়েছে। এখন পর্যন্ত মোট: {total}।",
+          orderBtn: "WhatsApp-এ অর্ডার করুন", askArea: "আপনার অর্ডার কোথায় ডেলিভারি হবে? এলাকা বেছে নিন, অর্ডার সাজানো অবস্থায় WhatsApp খুলে যাবে।",
+          areaDubai: "দুবাই", areaOther: "অন্যান্য আমিরাত",
+          orderEmpty: "আপনার কার্ট খালি। আগে পণ্য খুঁজে ＋ Add চাপুন।",
+          chipSearch: "পণ্য খুঁজুন", chipDelivery: "ডেলিভারি চার্জ", chipCOD: "ক্যাশ অন ডেলিভারি",
+          chipCargo: "আন্তর্জাতিক কার্গো", chipContact: "যোগাযোগ করুন", chipOrder: "WhatsApp-এ অর্ডার করুন"
+        }
+      };
+
+      function dqaLang() {
+        var l = (window.state && window.state.lang) || "en";
+        return DQA_STR[l] ? l : "en";
+      }
+      function S() { return DQA_STR[dqaLang()]; }
+      function dqaFmt(n) {
+        if (typeof window.fmt === "function") return window.fmt(n);
+        return "AED " + Number(n).toLocaleString("en-US");
+      }
+      function dqaTpl(s, vals) {
+        return String(s).replace(/\{(\w+)\}/g, function (m, k) { return vals[k] != null ? vals[k] : m; });
+      }
+      function dqaEsc(s) {
+        if (typeof window.esc === "function") return window.esc(s);
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      /* ---------- Intent detection (keyword rules, all shop languages) ---------- */
+      var DQA_KW = {
+        cargo: ["cargo", "international", "outside uae", "abroad", "bangladesh", "india", "pakistan", "شحن دولي", "دولي", "കാർഗോ", "അന്താരാഷ്ട്ര", "कार्गो", "अंतरराष्ट्रीय", "কার্গো", "বিদেশ"],
+        cod: ["cash on delivery", "cod", "pay on delivery", "payment", "cash", "الدفع", "عند الاستلام", "ക്യാഷ്", "പേയ്‌മെന്റ്", "कैश", "भुगतान", "ক্যাশ", "নগদ", "পরিশোধ"],
+        delivery: ["deliver", "delivery", "shipping", "shipment", "توصيل", "شحن", "رسوم", "ഡെലിവറി", "ചാർജ്", "डिलीवरी", "शिपिंग", "ডেলিভারি", "চার্জ"],
+        contact: ["contact", "phone", "call", "whatsapp", "hotline", "اتصال", "رقم", "هاتف", "واتساب", "ഫോൺ", "നമ്പർ", "संपर्क", "फोन", "नंबर", "যোগাযোগ", "নম্বর", "ফোন"],
+        order: ["order", "checkout", "buy now", "اطلب", "طلب", "ഓർഡർ", "ऑर्डर", "অর্ডার"],
+        greeting: ["hello", "hi", "hey", "salam", "السلام", "مرحبا", "ഹലോ", "ഹായ്", "नमस्ते", "नमस्कार", "হ্যালো", "আসসালামু", "সালাম"],
+        priceWords: ["price", "cost", "how much", "rate", "سعر", "كم سعر", "വില", "എത്ര", "कीमत", "कितना", "দাম", "কত", "মূল্য"]
+      };
+      function dqaHas(text, list) {
+        for (var i = 0; i < list.length; i++) if (text.indexOf(list[i]) !== -1) return true;
+        return false;
+      }
+      function detectIntent(raw) {
+        var text = " " + String(raw || "").toLowerCase().trim() + " ";
+        if (dqaHas(text, DQA_KW.cargo)) return "cargo";
+        if (dqaHas(text, DQA_KW.cod)) return "cod";
+        if (dqaHas(text, DQA_KW.order)) return "order";
+        if (dqaHas(text, DQA_KW.delivery)) return "delivery";
+        if (dqaHas(text, DQA_KW.contact)) return "contact";
+        if (text.trim().length <= 14 && dqaHas(text, DQA_KW.greeting)) return "greeting";
+        return "search";
+      }
+      /* Remove price-question words so the rest can be used as a product search */
+      function stripPriceWords(raw) {
+        var text = " " + String(raw || "").toLowerCase() + " ";
+        DQA_KW.priceWords.forEach(function (w) { text = text.split(w).join(" "); });
+        return text.replace(/[?؟]/g, " ").replace(/\s+/g, " ").trim();
+      }
+
+      /* ---------- Product search over the page's own PRODUCTS array ---------- */
+      function searchProducts(query) {
+        var list = window.PRODUCTS || [];
+        var q = String(query || "").toLowerCase().trim();
+        if (!q) return [];
+        var tokens = q.split(/\s+/).filter(function (w) { return w.length >= 2; });
+        var scored = [];
+        list.forEach(function (p) {
+          var name = String(p.name || "").toLowerCase();
+          var code = String(p.code || "").toLowerCase();
+          var hay = name + " " + code + " " + String(p.kw || "").toLowerCase();
+          var score = 0;
+          if (code && code.indexOf(q) !== -1) score += 100;
+          if (name.indexOf(q) !== -1) score += 40;
+          tokens.forEach(function (tk) {
+            if (code.indexOf(tk) !== -1) score += 30;
+            if (name.indexOf(tk) !== -1) score += 12;
+            else if (hay.indexOf(tk) !== -1) score += 6;
+          });
+          if (score > 0) scored.push({ p: p, score: score });
+        });
+        scored.sort(function (a, b) { return b.score - a.score; });
+        return scored.slice(0, 5).map(function (x) { return x.p; });
+      }
+
+      /* ---------- Order composition — same format as the shop's checkout ---------- */
+      function cartEntries() {
+        var cart = (window.state && window.state.cart) || {};
+        var out = [];
+        Object.keys(cart).forEach(function (key) {
+          var p = (window.PRODUCTS || []).find(function (x) { return x.id === +key.split("|")[0]; });
+          if (p) out.push({ key: key, p: p, qty: cart[key] });
+        });
+        return out;
+      }
+      function cartTotal() {
+        return cartEntries().reduce(function (sum, e) { return sum + e.p.price * e.qty; }, 0);
+      }
+      function composeOrder(area) {
+        var entries = cartEntries();
+        var sub = cartTotal();
+        var delFee = (window.DELIVERY && window.DELIVERY[area]) || (area === "dubai" ? 25 : 40);
+        var freeAbove = window.FREE_DELIVERY_ABOVE || 500;
+        var del = sub >= freeAbove ? 0 : delFee;
+        var lines = [];
+        lines.push("New Order — " + (window.SHOP ? window.SHOP.name : "Dubai Queen"));
+        lines.push("--------------------------");
+        entries.forEach(function (e) {
+          var cKey = e.key.split("|")[1];
+          var cName = cKey && window.STR && window.STR.en && window.STR.en.colours ? window.STR.en.colours[cKey] : "";
+          var nm = typeof window.pname === "function" ? window.pname(e.p) : e.p.name;
+          lines.push("• " + nm + (cName ? " (Colour: " + cName + ")" : "") + " × " + e.qty + " = " + dqaFmt(e.p.price * e.qty));
+        });
+        lines.push("--------------------------");
+        lines.push("Subtotal: " + dqaFmt(sub));
+        lines.push("Delivery (" + (area === "dubai" ? "Dubai" : "Other Emirates") + "): " + (del === 0 ? "Free" : dqaFmt(del)));
+        lines.push("Total: " + dqaFmt(sub + del));
+        lines.push("Payment: Cash on Delivery");
+        var wa = (window.SHOP && window.SHOP.whatsapp) || "971558056920";
+        return {
+          text: lines.join("\n"),
+          url: "https://wa.me/" + wa + "?text=" + encodeURIComponent(lines.join("\n")),
+          subtotal: sub, delivery: del, total: sub + del, count: entries.length
+        };
+      }
+
+      /* Exposed for testing */
+      window.DQA = { STR: DQA_STR, detectIntent: detectIntent, searchProducts: searchProducts, composeOrder: composeOrder, stripPriceWords: stripPriceWords };
+
+      /* ---------- Chat UI wiring ---------- */
+      var btn = document.getElementById("dqaBtn");
+      var panel = document.getElementById("dqaPanel");
+      if (!btn || !panel) return;
+      var msgs = document.getElementById("dqaMsgs");
+      var chipsEl = document.getElementById("dqaChips");
+      var form = document.getElementById("dqaForm");
+      var input = document.getElementById("dqaInput");
+      var welcomed = false;
+
+      function scrollDown() { msgs.scrollTop = msgs.scrollHeight; }
+      function addMsg(text, who) {
+        var d = document.createElement("div");
+        d.className = "dqaMsg " + who;
+        d.textContent = text;
+        msgs.appendChild(d);
+        scrollDown();
+        return d;
+      }
+      function productCard(p) {
+        var meta = [];
+        meta.push(S().avail);
+        if (p.pk) meta.push(p.pk);
+        if (p.sz) meta.push(p.sz);
+        if (p.code) meta.push(p.code);
+        return '<div class="dqaCard"><div class="dqaPName">' + dqaEsc(p.name) + "</div>" +
+          '<div class="dqaPMeta">' + dqaEsc(meta.join(" • ")) + "</div>" +
+          '<span class="dqaPPrice">' + dqaEsc(dqaFmt(p.price)) + "</span> " +
+          '<button type="button" class="dqaAdd" data-add="' + p.id + '">' + dqaEsc(S().addBtn) + "</button></div>";
+      }
+      function addResults(results) {
+        var d = document.createElement("div");
+        d.className = "dqaMsg bot";
+        d.innerHTML = dqaEsc(S().foundHead) + results.map(productCard).join("");
+        msgs.appendChild(d);
+        scrollDown();
+      }
+      function addOrderButton(parent) {
+        var row = document.createElement("div");
+        row.className = "dqaActRow";
+        var b = document.createElement("button");
+        b.type = "button"; b.className = "dqaAct"; b.setAttribute("data-act", "order");
+        b.textContent = S().orderBtn;
+        row.appendChild(b);
+        parent.appendChild(row);
+        scrollDown();
+      }
+      function askArea() {
+        if (!cartEntries().length) { addMsg(S().orderEmpty, "bot"); return; }
+        var d = addMsg(S().askArea, "bot");
+        var row = document.createElement("div");
+        row.className = "dqaActRow";
+        [["dubai", S().areaDubai], ["other", S().areaOther]].forEach(function (pair) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "dqaAct"; b.setAttribute("data-area", pair[0]);
+          b.textContent = pair[1];
+          row.appendChild(b);
+        });
+        d.appendChild(row);
+        scrollDown();
+      }
+      function doSearch(q) {
+        var results = searchProducts(q);
+        if (!results.length) { addMsg(dqaTpl(S().notFound, { q: q }), "bot"); return; }
+        addResults(results);
+      }
+      function respond(raw) {
+        var intent = detectIntent(raw);
+        var s = S();
+        if (intent === "delivery") addMsg(s.delivery, "bot");
+        else if (intent === "cod") addMsg(s.cod, "bot");
+        else if (intent === "cargo") addMsg(s.cargo, "bot");
+        else if (intent === "contact") addMsg(s.contact, "bot");
+        else if (intent === "order") askArea();
+        else if (intent === "greeting") addMsg(s.welcome, "bot");
+        else {
+          var q = stripPriceWords(raw) || String(raw || "").trim();
+          doSearch(q);
+        }
+      }
+      function renderChips() {
+        var s = S();
+        var defs = [
+          ["search", s.chipSearch], ["delivery", s.chipDelivery], ["cod", s.chipCOD],
+          ["cargo", s.chipCargo], ["contact", s.chipContact], ["order", s.chipOrder]
+        ];
+        chipsEl.innerHTML = "";
+        defs.forEach(function (pair) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "dqaChip"; b.setAttribute("data-chip", pair[0]);
+          b.textContent = pair[1];
+          chipsEl.appendChild(b);
+        });
+      }
+      function refreshChrome() {
+        var s = S();
+        document.getElementById("dqaTitle").textContent = s.title;
+        document.getElementById("dqaSub").textContent = s.sub;
+        input.placeholder = s.ph;
+        document.getElementById("dqaSend").textContent = s.send;
+        var meta = window.LANG_META && window.LANG_META[dqaLang()];
+        panel.setAttribute("dir", meta ? meta.dir : "ltr");
+        renderChips();
+      }
+      function openPanel() {
+        refreshChrome();
+        panel.classList.add("open");
+        if (!welcomed) { welcomed = true; addMsg(S().welcome, "bot"); }
+        setTimeout(function () { input.focus(); }, 60);
+      }
+      btn.addEventListener("click", function () {
+        if (panel.classList.contains("open")) panel.classList.remove("open");
+        else openPanel();
+      });
+      document.getElementById("dqaClose").addEventListener("click", function () {
+        panel.classList.remove("open");
+      });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = input.value.trim();
+        if (!text) return;
+        input.value = "";
+        addMsg(text, "user");
+        respond(text);
+      });
+      chipsEl.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-chip]");
+        if (!b) return;
+        var act = b.getAttribute("data-chip");
+        var s = S();
+        if (act === "search") { addMsg(s.searchPrompt, "bot"); input.focus(); }
+        else if (act === "delivery") addMsg(s.delivery, "bot");
+        else if (act === "cod") addMsg(s.cod, "bot");
+        else if (act === "cargo") addMsg(s.cargo, "bot");
+        else if (act === "contact") addMsg(s.contact, "bot");
+        else if (act === "order") askArea();
+      });
+      msgs.addEventListener("click", function (e) {
+        var add = e.target.closest("[data-add]");
+        if (add) {
+          var id = +add.getAttribute("data-add");
+          var p = (window.PRODUCTS || []).find(function (x) { return x.id === id; });
+          if (p && typeof window.addToCart === "function") {
+            window.addToCart(id, null);
+            var d = addMsg(dqaTpl(S().addedMsg, { name: p.name, total: dqaFmt(cartTotal()) }), "bot");
+            addOrderButton(d);
+          }
+          return;
+        }
+        var actBtn = e.target.closest("[data-act='order']");
+        if (actBtn) { askArea(); return; }
+        var areaBtn = e.target.closest("[data-area]");
+        if (areaBtn) {
+          var order = composeOrder(areaBtn.getAttribute("data-area"));
+          if (order.count) window.open(order.url, "_blank");
+        }
+      });
+      /* Follow the shop's language switcher */
+      document.addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest("#langSwitch")) {
+          setTimeout(refreshChrome, 80);
+        }
+      });
+    })();
+  </script>
+
+</body>
 </html>
